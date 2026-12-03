@@ -1,40 +1,69 @@
-# DNSSEC validation demo
+# MyDig with DNSSEC validation
 
-This Java 17 lab revisits the [2017 MyDig and DNSSEC experiment](https://github.com/arunrajansharma/Domain-Name-Service-Resolver-with-DNSSEC). The original code performed iterative DNS lookups and experimented with DS and DNSKEY validation using a bundled dnsjava 2.1.8 JAR. This rewrite uses Maven and dnsjava 3.6.5 to isolate the signature and delegation checks in a self-contained example.
+A Java 17 port of [Arun Rajan's original MyDig resolver](https://github.com/arunrajansharma/Domain-Name-Service-Resolver-with-DNSSEC). The original Stony Brook project started at a root server, followed referrals, and queried for A, NS, or MX records. A second version checked parts of the DNSSEC delegation chain. This port retains the live walk and validates the returned record set before reporting it as secure. It replaces the bundled dnsjava 2.1.8 JAR with Maven-managed dnsjava 3.6.5.
 
-For an illustrated walkthrough, read [How a DNS Resolver Knows Which Answer to Trust](https://www.learnwitharunrajan.com/blog/how-a-dns-resolver-knows-which-answer-to-trust).
+Read the [illustrated walkthrough](https://www.learnwitharunrajan.com/blog/how-a-dns-resolver-knows-which-answer-to-trust) alongside the code.
 
 ## Requirements
 
-- JDK 17 or newer
-- Maven 3.9 or newer
-- Access to Maven Central on the first run to download dependencies
+- JDK 17 or newer, Maven 3.9 or newer, and Git
+- Access to Maven Central on the first build
+- For live queries, outbound IPv4 UDP and TCP port 53 to root and authoritative servers
+- An accurate system clock for DNSSEC signature validity checks
 
-## Run
-
-Clone the repository and run the demo:
+## Clone and run
 
 ```sh
 git clone https://github.com/arunrajanwork/dnssec-validation-demo.git
 cd dnssec-validation-demo
-mvn -q compile exec:java
+mvn -q compile exec:java "-Dexec.args=nic.cz. A"
 ```
 
-Expected output:
+Replace `nic.cz.` with the name to look up and `A` with `NS` or `MX` to ask for another type. A trailing dot makes the DNS name absolute. The CLI treats a name without a trailing dot as absolute too. The trace can vary with the servers reached, records, and TTLs. An example, abbreviated:
 
 ```text
-Parent DS signature verified
-Child DNSKEY matches the authenticated DS and verifies its RRset
-Answer verified: www.lab.example. A 192.0.2.42
-Changed answer rejected
+Query nic.cz. A at 198.41.0.4 (zone .)
+  Referral to cz. via [...]
+Query nic.cz. A at 194.0.12.1 (zone cz.)
+  Authoritative response: NOERROR
+...
+Query . DNSKEY at 198.41.0.4 (zone .)
+...
+Validation nic.cz. A: NOERROR, AD=true
+
+DNSSEC: SECURE
+nic.cz.    1800    IN    A    217.31.205.50
 ```
 
-## What the program checks
+- **SECURE** means dnsjava authenticated the answer and any alias hops using the local trust anchor.
+- **INSECURE** means dnsjava returned an answer without authenticating it. An unsigned delegation is one reason this can happen. The CLI prints the result with that label.
+- **Lookup failed** means the CLI did not obtain a usable result. The trace shows whether a server did not respond, the name or record was absent, or the validator returned an error. An answer that fails validation is never printed as an insecure success.
 
-1. Treat the public key for the fictional parent zone as the locally configured trust anchor. Verify the signature over the parent's DS record set.
-2. Compute a DS digest for the child's public key and match it to the authenticated DS. Verify the child DNSKEY record set with that key.
-3. Verify the signature over the address record set. Change the illustrative address and verify that the original signature no longer matches.
+If direct DNS is blocked on your network, use the offline commands below. The live command deliberately starts from root hints and does not fall back to the operating system's recursive resolver.
 
-## Assumptions and scope
+## Read the implementation in this order
 
-The fixture generates short-lived test keys and signatures in memory. There is one child key, one signed delegation, and one address record. No live DNS or external trust anchor is needed after dependencies are available. The program demonstrates a positive-answer validation path and rejection of a changed record. Recursive lookup, denial of existence, caching, and key rollovers are outside this lab.
+| File | Responsibility |
+| --- | --- |
+| [MyDig.java](src/main/java/demo/MyDig.java) | Parse the query, load the root trust anchor, connect dnsjava's validating resolver to the iterative transport, and print only the result of the completed lookup. dnsjava's LookupSession handles aliases and answer processing. |
+| [IterativeLookup.java](src/main/java/demo/IterativeLookup.java) | Send nonrecursive questions, select referrals, use eligible IPv4 glue, and resolve external nameserver addresses with the same walk. Both the user's query and the validator's DS/DNSKEY queries use this code. |
+| [root-anchor.ds](src/main/resources/root-anchor.ds) | Local trust input. It contains IANA's active root key digest (key tag 38696). Root server addresses tell the walker where to start. The trust anchor tells the validator what to trust. |
+| [MyDigTest.java](src/test/java/demo/MyDigTest.java) | Feed scripted DNS messages into the real walker and validator, including a signed chain, altered answer, root failover, and an out-of-zone nameserver. |
+| [DnssecDemo.java](src/main/java/demo/DnssecDemo.java) | Run the smaller offline signing experiment in which the original signature verifies and changing the address causes rejection. |
+
+A referral answers "where should I ask next?" A parent-side DS record helps answer "which child key can I trust?" The walker uses nameserver addresses for navigation. It clears any upstream AD flag before passing a message to the local validator. dnsjava validates signatures and delegation proofs and sets AD locally. For an exact DS query, the walk stays on the parent side of that delegation.
+
+An optional third argument accepts a local zone-format file with an IN root DS or DNSKEY. The bundled digest is pinned and must be updated when the root key changes. Check [IANA's trust-anchor information](https://www.iana.org/dnssec/files) before changing it. Root hints are an IPv4 subset of the [InterNIC root hints](https://www.internic.net/domain/named.root).
+
+## Test without DNS access
+
+```sh
+mvn -q test
+mvn -q compile exec:java "-Ddemo.mainClass=demo.DnssecDemo"
+```
+
+The first command verifies the integrated query and validation flow with scripted responses. The second prints the independent fixture's successful verification and rejection of a changed address. Both commands work without public DNS after Maven has cached their dependencies.
+
+## Scope and extensions
+
+This is a single-query CLI, with sequential retries, bounded referral hops and alias redirects, and a shared time and query budget for the walk. It uses IPv4 nameserver transport, resolves out-of-zone nameserver A records when usable glue is absent or exhausted, and avoids recursively chasing missing in-zone glue. It does not serve DNS requests, operate a shared cache, refresh hints automatically, or implement automated trust-anchor rollover. Extend the transport and referral tests before adding IPv6 nameserver transport or more advanced retry behavior.
