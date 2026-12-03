@@ -2,6 +2,8 @@
 
 This Java 17 lab revisits the [2017 MyDig and DNSSEC experiment](https://github.com/arunrajansharma/Domain-Name-Service-Resolver-with-DNSSEC). The original code performed iterative DNS lookups and experimented with DS and DNSKEY validation using a bundled dnsjava 2.1.8 JAR. This rewrite uses Maven and dnsjava 3.6.5 to isolate the signature and delegation checks in a self-contained example.
 
+For an illustrated walkthrough, read [How a DNS Resolver Knows Which Answer to Trust](https://www.learnwitharunrajan.com/blog/how-a-dns-resolver-knows-which-answer-to-trust).
+
 ## Requirements
 
 - JDK 17 or newer
