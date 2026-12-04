@@ -1,8 +1,10 @@
 # MyDig with DNSSEC validation
 
-A Java 17 port of [Arun Rajan's original MyDig resolver](https://github.com/arunrajansharma/Domain-Name-Service-Resolver-with-DNSSEC). The original Stony Brook project started at a root server, followed referrals, and queried for A, NS, or MX records. A second version checked parts of the DNSSEC delegation chain. This port retains the live walk and validates the returned record set before reporting it as secure. It replaces the bundled dnsjava 2.1.8 JAR with Maven-managed dnsjava 3.6.5.
+MyDig can receive a DNS address before it can tell whether the address is authentic. Run the live example and watch the trace continue past the authoritative reply. The extra DS and DNSKEY queries are how the validator obtains the evidence it needs.
 
-Read the [illustrated walkthrough](https://www.learnwitharunrajan.com/blog/how-a-dns-resolver-knows-which-answer-to-trust) alongside the code.
+The [original Stony Brook project](https://github.com/arunrajansharma/Domain-Name-Service-Resolver-with-DNSSEC) followed referrals and checked parts of the DNSSEC delegation chain. This Java 17 port preserves the live referral walk and applies DNSSEC validation to the requested records. Maven resolves dnsjava 3.6.5 in place of the original bundled 2.1.8 JAR.
+
+Read the [The DNS Answer My Resolver Hadn’t Checked](https://www.learnwitharunrajan.com/blog/how-a-dns-resolver-knows-which-answer-to-trust) alongside the code.
 
 ## Requirements
 
@@ -45,7 +47,7 @@ If direct DNS is blocked on your network, use the offline commands below. The li
 
 | File | Responsibility |
 | --- | --- |
-| [MyDig.java](src/main/java/demo/MyDig.java) | Parse the query, load the root trust anchor, connect dnsjava's validating resolver to the iterative transport, and print only the result of the completed lookup. dnsjava's LookupSession handles aliases and answer processing. |
+| [MyDig.java](src/main/java/demo/MyDig.java) | Parse the query, load the root trust anchor, connect dnsjava's validating resolver to the iterative transport, print the trace as it runs, and print answer records after lookup succeeds. dnsjava's LookupSession handles aliases and answer processing. |
 | [IterativeLookup.java](src/main/java/demo/IterativeLookup.java) | Send nonrecursive questions, select referrals, use eligible IPv4 glue, and resolve external nameserver addresses with the same walk. Both the user's query and the validator's DS/DNSKEY queries use this code. |
 | [root-anchor.ds](src/main/resources/root-anchor.ds) | Local trust input. It contains IANA's active root key digest (key tag 38696). Root server addresses tell the walker where to start. The trust anchor tells the validator what to trust. |
 | [MyDigTest.java](src/test/java/demo/MyDigTest.java) | Feed scripted DNS messages into the real walker and validator, including a signed chain, altered answer, root failover, and an out-of-zone nameserver. |
